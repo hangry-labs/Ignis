@@ -14,6 +14,10 @@ with a verified download during setup. You can also use a compatible FFmpeg
 installation on `PATH`. GPU effects and video rendering require a GPU and
 driver that support Godot's Forward+ renderer.
 
+The version and refresh icon in the bottom-right corner let you check for
+updates. Ignis checks GitHub when the installed app opens, and downloads an
+installer only when you choose to install an available version.
+
 ## What you can do
 
 - Import music and artwork and organize them into tracks and albums.

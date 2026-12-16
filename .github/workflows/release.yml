@@ -1,0 +1,118 @@
+name: Verify and publish Windows release
+run-name: Ignis ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Draft release tag, such as v0.23.0
+        required: true
+        type: string
+
+concurrency:
+  group: ignis-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Verify the draft and download its installer
+        id: download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag.' }
+          $version = $env:RELEASE_TAG.Substring(1)
+          $name = "Ignis-Setup-$version-windows-x64.exe"
+          $draft = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $draft.isDraft -or -not $draft.isPrerelease) {
+              throw 'Expected a draft Ignis prerelease.'
+          }
+          if ($draft.assets.Count -ne 2 -or $name -cnotin $draft.assets.name -or "$name.sha256" -cnotin $draft.assets.name) {
+              throw 'Expected only the installer and its SHA-256 checksum.'
+          }
+          $folder = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'ignis-release')).FullName
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --dir $folder
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the draft assets.' }
+          $setup = Get-Item -LiteralPath (Join-Path $folder $name)
+          $digest = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumPath = "$($setup.FullName).sha256"
+          if ((Get-Content -Raw -LiteralPath $checksumPath).Trim() -cne "$digest  $name") {
+              throw 'The installer does not match its SHA-256 checksum.'
+          }
+          if ($setup.VersionInfo.ProductName.Trim() -cne 'Ignis' -or $setup.VersionInfo.ProductVersion.Trim() -cne $version) {
+              throw 'The installer metadata does not match the release.'
+          }
+          "installer=$($setup.FullName)" >> $env:GITHUB_OUTPUT
+          "installer_digest=sha256:$digest" >> $env:GITHUB_OUTPUT
+          $sidecarDigest = (Get-FileHash -LiteralPath $checksumPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "checksum_digest=sha256:$sidecarDigest" >> $env:GITHUB_OUTPUT
+
+      - name: Test installation, startup and uninstall
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.download.outputs.installer }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $install = Join-Path $env:RUNNER_TEMP 'Ignis Test'
+          $version = $env:RELEASE_TAG.Substring(1)
+          $uninstallKey = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/HangryLabs.Ignis_is1'
+          function Run-Checked([string]$File, [string[]]$Arguments) {
+              $process = Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+              if (-not $process.WaitForExit(90000)) {
+                  if (-not $process.HasExited) { Stop-Process -Id $process.Id }
+                  throw "$File timed out."
+              }
+              if ($process.ExitCode -ne 0) { throw "$File exited with $($process.ExitCode)." }
+          }
+          try {
+              Run-Checked $env:INSTALLER @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=""', ('/DIR="' + $install + '"'))
+              if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -cne $version) {
+                  throw 'Installed version does not match the release.'
+              }
+              foreach ($file in 'installation.ini','licenses/Ignis-LICENSE.txt','licenses/Ignis-NOTICE.txt') {
+                  if (-not (Test-Path -LiteralPath (Join-Path $install $file) -PathType Leaf)) {
+                      throw "The installed package is missing $file."
+                  }
+              }
+              $log = Join-Path $env:RUNNER_TEMP 'ignis-launch.log'
+              Run-Checked (Join-Path $install 'Ignis.exe') @('--headless','--quit-after','60','--log-file',('"' + $log + '"'))
+              if (Select-String -LiteralPath $log -Pattern 'ERROR:' -Quiet) { throw 'Ignis reported an error at startup.' }
+          } finally {
+              $uninstaller = Join-Path $install 'unins000.exe'
+              if (Test-Path -LiteralPath $uninstaller) {
+                  Run-Checked $uninstaller @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+              }
+          }
+          if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Join-Path $install 'Ignis.exe'))) {
+              throw 'The uninstaller left the app or its Windows registration.'
+          }
+
+      - name: Publish the tested draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_DIGEST: ${{ steps.download.outputs.installer_digest }}
+          CHECKSUM_DIGEST: ${{ steps.download.outputs.checksum_digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $draft = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft,assets | ConvertFrom-Json
+          $name = "Ignis-Setup-$($env:RELEASE_TAG.Substring(1))-windows-x64.exe"
+          $installer = $draft.assets | Where-Object name -CEQ $name
+          $checksum = $draft.assets | Where-Object name -CEQ "$name.sha256"
+          if ($LASTEXITCODE -ne 0 -or -not $draft.isDraft -or $draft.assets.Count -ne 2 -or
+              $installer.digest -cne $env:INSTALLER_DIGEST -or $checksum.digest -cne $env:CHECKSUM_DIGEST) {
+              throw 'The draft changed after verification.'
+          }
+          gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --draft=false --prerelease --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub could not publish the tested release.' }
