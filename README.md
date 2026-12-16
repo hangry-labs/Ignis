@@ -25,6 +25,9 @@ installer only when you choose to install an available version.
 - Drive effects from bass, mids, treble or beats and preview them against the
   music timeline.
 - Export individual tracks and album compilations as MP4.
+- Master tracks locally and compare versions at a shared playhead. Run
+  `tools/setup-mastering.ps1` from the installation directory to install the
+  optional mastering tools.
 - Optionally connect your own Google OAuth desktop client to work with
   YouTube from Ignis.
 
