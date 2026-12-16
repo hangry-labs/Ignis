@@ -50,12 +50,16 @@ jobs:
           if ((Get-Content -Raw -LiteralPath $checksumPath).Trim() -cne "$digest  $name") {
               throw 'The installer does not match its SHA-256 checksum.'
           }
+          $sidecarDigest = (Get-FileHash -LiteralPath $checksumPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (($draft.assets | Where-Object name -CEQ $name).digest -cne "sha256:$digest" -or
+              ($draft.assets | Where-Object name -CEQ "$name.sha256").digest -cne "sha256:$sidecarDigest") {
+              throw 'The downloaded files differ from the GitHub release asset digests.'
+          }
           if ($setup.VersionInfo.ProductName.Trim() -cne 'Ignis' -or $setup.VersionInfo.ProductVersion.Trim() -cne $version) {
               throw 'The installer metadata does not match the release.'
           }
           "installer=$($setup.FullName)" >> $env:GITHUB_OUTPUT
           "installer_digest=sha256:$digest" >> $env:GITHUB_OUTPUT
-          $sidecarDigest = (Get-FileHash -LiteralPath $checksumPath -Algorithm SHA256).Hash.ToLowerInvariant()
           "checksum_digest=sha256:$sidecarDigest" >> $env:GITHUB_OUTPUT
 
       - name: Test installation, startup and uninstall
