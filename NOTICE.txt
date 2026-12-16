@@ -1,0 +1,8 @@
+Ignis
+Copyright 2026 Hangry Labs
+
+Ignis release binaries and their accompanying Hangry Labs documentation
+are licensed under the Apache License, Version 2.0.
+
+Third-party components are covered by their respective licenses.
+The Ignis name and branding remain the marks of their respective owners.
