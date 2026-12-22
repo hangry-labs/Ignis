@@ -41,6 +41,6 @@ Include your Ignis version, Windows version and GPU and describe how to
 reproduce the problem.
 
 This repository hosts official Windows releases and documentation. Ignis
-release binaries are available under the [Apache License 2.0](LICENSE).
+release binaries are available under the [Apache 2.0-NC](LICENSE).
 See the [copyright notice](NOTICE.txt) and the
 [third-party notices](THIRD_PARTY_NOTICES.md).
